@@ -6,8 +6,12 @@ In Canada, Equalization is a federal transfer program that provides financial su
 
 Use `main_analysis.py` to run a modular scenario pipeline.
 
-Current model:
+Available models:
 - `corporate_income_tax`
+- `personal_top_bracket_tax`
+- `tax_filers_flat_transfer`
+- `population_flat_transfer`
+- `oas_even_increase`
 
 Pipeline outputs include:
 - Equalization by province for a chosen year (monthly or historical source)
@@ -21,11 +25,15 @@ Pipeline outputs include:
 
 ```powershell
 python main_analysis.py --year 2022 --equalization-source auto --model corporate_income_tax
+python main_analysis.py --year 2022 --equalization-source auto --model personal_top_bracket_tax
+python main_analysis.py --year 2022 --equalization-source auto --model tax_filers_flat_transfer
+python main_analysis.py --year 2022 --equalization-source auto --model population_flat_transfer
+python main_analysis.py --year 2022 --equalization-source auto --model oas_even_increase
 ```
 
 Outputs are written to `outputs/`:
-- `analysis_by_province_<year>.csv`
-- `analysis_summary_<year>.csv`
+- `analysis_by_province_<model>_<year>.csv`
+- `analysis_summary_<model>_<year>.csv`
 
 ## Smoke test
 

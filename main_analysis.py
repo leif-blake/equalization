@@ -8,6 +8,8 @@ import pandas as pd
 from data_import import (
     import_corporate_income,
     import_inflation,
+    import_oas,
+    import_personal_income,
     import_population,
     import_transfers_equalization_historical,
     import_transfers_monthly,
@@ -29,11 +31,28 @@ PROVINCES = [
     "Nunavut",
 ]
 
+PROVINCE_CODE_TO_NAME = {
+    "NL": "Newfoundland and Labrador",
+    "PE": "Prince Edward Island",
+    "NS": "Nova Scotia",
+    "NB": "New Brunswick",
+    "QC": "Quebec",
+    "ON": "Ontario",
+    "MB": "Manitoba",
+    "SK": "Saskatchewan",
+    "AB": "Alberta",
+    "BC": "British Columbia",
+    "YT": "Yukon",
+    "NT": "Northwest Territories",
+    "NU": "Nunavut",
+}
+
 
 class EconomicImpactModel(Protocol):
     """Pluggable model interface for alternate non-corporate analyses."""
 
     name: str
+    base_unit: str
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         """Return columns: province, baseline_metric (nominal dollars)."""
@@ -43,6 +62,7 @@ class CorporateIncomeTaxModel:
     """Corporate tax model used for the default scenario."""
 
     name = "corporate_income_tax"
+    base_unit = "dollars"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         file_2013_2018 = data_dir / "corporate_income" / "corporate_tax_2013-2018.csv"
@@ -63,10 +83,110 @@ class CorporateIncomeTaxModel:
         metric = metric[metric["province"].isin(PROVINCES)].copy()
 
         # Source is in thousands of dollars; convert to dollars.
-        metric["baseline_metric"] = pd.to_numeric(metric["corporate_tax"], errors="coerce") * 1000.0
+        metric["baseline_metric_nominal"] = pd.to_numeric(metric["corporate_tax"], errors="coerce") * 1000.0
 
         metric = (
-            metric.groupby("province", as_index=False)["baseline_metric"]
+            metric.groupby("province", as_index=False)["baseline_metric_nominal"]
+            .sum()
+            .sort_values("province")
+        )
+        return metric
+
+
+def _personal_income_table_path(year: int, table_number: int, data_dir: Path) -> Path:
+    return data_dir / "personal_income" / f"individual_tax_{year}_table_{table_number}.csv"
+
+
+def _highest_bracket_column(df: pd.DataFrame) -> str:
+    candidates = [
+        col
+        for col in df.columns
+        if col not in {"date", "province", "All Brackets"} and "or more" in str(col)
+    ]
+    if not candidates:
+        raise ValueError("Could not find highest tax bracket column (expected '*or more').")
+    return candidates[0]
+
+
+class PersonalTopBracketNetTaxModel:
+    """Reduce net taxes from the top personal income tax bracket (Table 3)."""
+
+    name = "personal_top_bracket_tax"
+    base_unit = "dollars"
+
+    def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
+        table_path = _personal_income_table_path(year=year, table_number=3, data_dir=data_dir)
+        df = import_personal_income(str(table_path)).copy()
+        df = df[df["province"].isin(PROVINCES)].copy()
+
+        top_col = _highest_bracket_column(df)
+        df["baseline_metric_nominal"] = pd.to_numeric(df[top_col], errors="coerce") * 1_000_000.0
+
+        metric = (
+            df.groupby("province", as_index=False)["baseline_metric_nominal"]
+            .sum()
+            .sort_values("province")
+        )
+        return metric
+
+
+class FlatTransferByTaxFilersModel:
+    """Allocate equalization-sized flat transfers by number of individual tax filers (Table 1)."""
+
+    name = "tax_filers_flat_transfer"
+    base_unit = "count"
+
+    def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
+        table_path = _personal_income_table_path(year=year, table_number=1, data_dir=data_dir)
+        df = import_personal_income(str(table_path)).copy()
+        df = df[df["province"].isin(PROVINCES)].copy()
+
+        if "All Brackets" not in df.columns:
+            raise ValueError("Expected 'All Brackets' in personal income table 1.")
+
+        df["baseline_metric_nominal"] = pd.to_numeric(df["All Brackets"], errors="coerce")
+        metric = (
+            df.groupby("province", as_index=False)["baseline_metric_nominal"]
+            .sum()
+            .sort_values("province")
+        )
+        return metric
+
+
+class FlatTransferByPopulationModel:
+    """Allocate equalization-sized flat transfers by population."""
+
+    name = "population_flat_transfer"
+    base_unit = "count"
+
+    def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
+        population_path = data_dir / "population" / "population_2010-2026.csv"
+        pop = import_population(str(population_path)).copy()
+        pop = pop[pop["date"].dt.year == year].copy()
+        pop = pop[pop["province"].isin(PROVINCES)].copy()
+
+        metric = pop.groupby("province", as_index=False)["population"].mean()
+        metric = metric.rename(columns={"population": "baseline_metric_nominal"})
+        metric = metric.sort_values("province")
+        return metric
+
+
+class OasEvenIncreaseModel:
+    """Increase OAS payments by a uniform percentage across both age categories."""
+
+    name = "oas_even_increase"
+    base_unit = "dollars"
+
+    def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
+        oas_path = data_dir / "oas" / "oas_by_age_gender_province_2022-2025.csv"
+        oas = import_oas(str(oas_path)).copy()
+        oas = oas[oas["date"].dt.year == year].copy()
+        oas["province"] = oas["Province"].map(PROVINCE_CODE_TO_NAME)
+        oas = oas[oas["province"].isin(PROVINCES)].copy()
+
+        oas["baseline_metric_nominal"] = pd.to_numeric(oas["Montant / Amount"], errors="coerce")
+        metric = (
+            oas.groupby("province", as_index=False)["baseline_metric_nominal"]
             .sum()
             .sort_values("province")
         )
@@ -77,7 +197,8 @@ class CorporateIncomeTaxModel:
 class AnalysisResult:
     year: int
     equalization_source_used: str
-    reduction_percent: float
+    policy_rate: float
+    policy_rate_unit: str
     cpi_inflation_factor_to_2026: float
     provincial: pd.DataFrame
     summary: pd.DataFrame
@@ -168,19 +289,23 @@ def run_analysis(
         year=year, data_dir=data_dir, source=equalization_source
     )
     baseline_metric = model.load_baseline_metric_by_province(year=year, data_dir=data_dir)
-    baseline_metric = _ensure_all_provinces(baseline_metric, "baseline_metric")
+    baseline_metric = _ensure_all_provinces(baseline_metric, "baseline_metric_nominal")
 
     merged = equalization_by_province.merge(baseline_metric, on="province", how="left")
-    merged["baseline_metric"] = merged["baseline_metric"].fillna(0.0)
+    merged["baseline_metric_nominal"] = merged["baseline_metric_nominal"].fillna(0.0)
 
     total_equalization = merged["equalization_nominal"].sum()
-    total_baseline_metric = merged["baseline_metric"].sum()
+    total_baseline_metric = merged["baseline_metric_nominal"].sum()
 
-    reduction_percent = 0.0 if total_baseline_metric == 0 else total_equalization / total_baseline_metric
+    policy_rate = 0.0 if total_baseline_metric == 0 else total_equalization / total_baseline_metric
 
-    # Scenario: eliminate equalization; apply same proportional reduction to baseline metric.
-    merged["metric_reduction_nominal"] = merged["baseline_metric"] * reduction_percent
-    merged["metric_after_nominal"] = merged["baseline_metric"] - merged["metric_reduction_nominal"]
+    # Scenario: eliminate equalization; apply model policy using the same total envelope.
+    # For dollar bases this is a percentage; for count bases this is dollars per unit.
+    merged["metric_reduction_nominal"] = merged["baseline_metric_nominal"] * policy_rate
+    if getattr(model, "base_unit", "dollars") == "dollars":
+        merged["metric_after_nominal"] = merged["baseline_metric_nominal"] - merged["metric_reduction_nominal"]
+    else:
+        merged["metric_after_nominal"] = pd.NA
 
     # Federal net by province: savings from no equalization minus lost metric inflow.
     merged["federal_net_change_nominal"] = (
@@ -199,21 +324,27 @@ def run_analysis(
 
     # Inflation adjustment to 2026 dollars.
     inflation_factor = _cpi_factor_to_2026(year=year, data_dir=data_dir)
-    monetary_cols = [
+    nominal_cols = [
         "equalization_nominal",
         "equalization_per_capita_nominal",
-        "baseline_metric",
+        "baseline_metric_nominal",
         "metric_reduction_nominal",
         "metric_after_nominal",
         "federal_net_change_nominal",
         "federal_net_change_per_capita_nominal",
     ]
-    for col in monetary_cols:
+    for col in nominal_cols:
         merged[col.replace("_nominal", "_2026")] = merged[col] * inflation_factor
 
-    federal_before_total = total_baseline_metric - total_equalization
-    federal_after_total = merged["metric_after_nominal"].sum()
+    # Compare only policy channels: before has equalization outflow, after has policy cost.
+    federal_before_total = -total_equalization
+    federal_after_total = -merged["metric_reduction_nominal"].sum()
     net_change_total = federal_after_total - federal_before_total
+
+    if getattr(model, "base_unit", "dollars") == "dollars":
+        policy_rate_unit = "percent"
+    else:
+        policy_rate_unit = "dollars_per_unit"
 
     summary = pd.DataFrame(
         {
@@ -222,7 +353,8 @@ def run_analysis(
                 "equalization_source_used",
                 "total_equalization_nominal",
                 "total_baseline_metric_nominal",
-                "reduction_percent",
+                "policy_rate",
+                "policy_rate_unit",
                 "total_metric_reduction_nominal",
                 "federal_before_nominal",
                 "federal_after_nominal",
@@ -235,7 +367,8 @@ def run_analysis(
                 source_used,
                 total_equalization,
                 total_baseline_metric,
-                reduction_percent,
+                policy_rate,
+                policy_rate_unit,
                 merged["metric_reduction_nominal"].sum(),
                 federal_before_total,
                 federal_after_total,
@@ -249,7 +382,8 @@ def run_analysis(
     return AnalysisResult(
         year=year,
         equalization_source_used=source_used,
-        reduction_percent=float(reduction_percent),
+        policy_rate=float(policy_rate),
+        policy_rate_unit=policy_rate_unit,
         cpi_inflation_factor_to_2026=float(inflation_factor),
         provincial=merged.sort_values("province").reset_index(drop=True),
         summary=summary,
@@ -259,6 +393,14 @@ def run_analysis(
 def _build_model(name: str) -> EconomicImpactModel:
     if name == "corporate_income_tax":
         return CorporateIncomeTaxModel()
+    if name == "personal_top_bracket_tax":
+        return PersonalTopBracketNetTaxModel()
+    if name == "tax_filers_flat_transfer":
+        return FlatTransferByTaxFilersModel()
+    if name == "population_flat_transfer":
+        return FlatTransferByPopulationModel()
+    if name == "oas_even_increase":
+        return OasEvenIncreaseModel()
     raise ValueError(f"Unsupported model '{name}'.")
 
 
@@ -274,7 +416,11 @@ def main() -> None:
     parser.add_argument(
         "--model",
         default="corporate_income_tax",
-        help="Impact model name. Default: corporate_income_tax",
+        help=(
+            "Impact model name. "
+            "Options: corporate_income_tax, personal_top_bracket_tax, "
+            "tax_filers_flat_transfer, population_flat_transfer, oas_even_increase"
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -290,15 +436,18 @@ def main() -> None:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    provincial_path = output_dir / f"analysis_by_province_{args.year}.csv"
-    summary_path = output_dir / f"analysis_summary_{args.year}.csv"
+    provincial_path = output_dir / f"analysis_by_province_{args.model}_{args.year}.csv"
+    summary_path = output_dir / f"analysis_summary_{args.model}_{args.year}.csv"
 
     result.provincial.to_csv(provincial_path, index=False)
     result.summary.to_csv(summary_path, index=False)
 
     print(f"Analysis year: {result.year}")
     print(f"Equalization source: {result.equalization_source_used}")
-    print(f"Reduction percent: {result.reduction_percent:.4%}")
+    if result.policy_rate_unit == "percent":
+        print(f"Policy rate: {result.policy_rate:.4%} ({result.policy_rate_unit})")
+    else:
+        print(f"Policy rate: {result.policy_rate:,.2f} ({result.policy_rate_unit})")
     print(f"CPI factor to 2026: {result.cpi_inflation_factor_to_2026:.6f}")
     print(f"Wrote: {provincial_path}")
     print(f"Wrote: {summary_path}")
