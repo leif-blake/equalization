@@ -2,6 +2,11 @@ import pandas as pd
 from pathlib import Path
 
 
+def _remove_numbers_and_strip(series):
+    """Remove digits and surrounding whitespace from geography labels."""
+    return series.astype(str).str.replace(r'\d+', '', regex=True).str.strip()
+
+
 def import_inflation(filename):
     """
     Import CPI data from Bank of Canada format.
@@ -40,6 +45,9 @@ def import_oas(filename):
     if 'Mois / Month' in df.columns:
         df = df.rename(columns={'Mois / Month': 'date'})
     df['date'] = pd.to_datetime(df['date'])
+    # Remove numbers from province names
+    if 'Province' in df.columns:
+        df['Province'] = _remove_numbers_and_strip(df['Province'])
     return df
 
 
@@ -61,6 +69,9 @@ def import_population(filename):
 
     # Rename the geography column
     df = df.rename(columns={df.columns[0]: 'province'})
+
+    # Remove numbers from province names
+    df['province'] = _remove_numbers_and_strip(df['province'])
 
     # Melt from wide (province × quarter) to long format
     df = df.melt(id_vars='province', var_name='quarter', value_name='population')
@@ -99,6 +110,9 @@ def import_transfers_monthly(filename):
     """
     df = pd.read_csv(filename)
     df['date'] = pd.to_datetime(df['date'])
+    # Remove numbers from province names
+    if 'province' in df.columns:
+        df['province'] = _remove_numbers_and_strip(df['province'])
     return df
 
 
@@ -126,6 +140,9 @@ def import_transfers_equalization_historical(filename):
     # Rename the first column to province
     first_col = df.columns[0]
     df = df.rename(columns={first_col: 'province'})
+
+    # Remove numbers from province names
+    df['province'] = _remove_numbers_and_strip(df['province'])
 
     # Melt from wide (province × year) to long format
     df = df.melt(id_vars='province', var_name='year', value_name='equalization')
@@ -163,6 +180,9 @@ def import_corporate_income(filename):
     # Rename jurisdiction column to province
     df = df.rename(columns={df.columns[0]: 'province'})
 
+    # Remove numbers from province names
+    df['province'] = _remove_numbers_and_strip(df['province'])
+
     # Strip any trailing "(…)" unit annotation from year column headers
     df.columns = [col.split('(')[0].strip() for col in df.columns]
 
@@ -195,23 +215,26 @@ def import_personal_income(filename):
     stem = Path(filename).stem  # e.g. "individual_tax_2022_table_1"
     year = next((int(p) for p in stem.split('_') if p.isdigit() and len(p) == 4), None)
 
-    # Read the file to skip the title row and get proper headers
-    df = pd.read_csv(filename, skiprows=3)
+    # Header row is the tax bracket row (line 5 in source files).
+    df = pd.read_csv(filename, skiprows=4)
 
-    # Get the province column (first column after skipping)
-    df = df.set_index(df.columns[0])
-    df.index.name = 'province'
+    # First column is province label but may be unnamed depending on source export.
+    province_col = df.columns[0]
+    df = df.rename(columns={province_col: 'province'})
 
-    # Remove any header rows that snuck in
-    df = df[~df.index.str.contains('Province', case=False, na=False)]
-    df = df[~df.index.str.contains('Tax Bracket', case=False, na=False)]
+    # Remove the duplicate section label row (e.g. "Province or Territory").
+    df = df[~df['province'].astype(str).str.contains('Province', case=False, na=False)]
+    df = df[df['province'].notna()]
 
-    # Convert values to numeric
+    # Remove numbers from province names
+    df['province'] = _remove_numbers_and_strip(df['province'])
+
+    # Convert value columns to numeric.
     for col in df.columns:
-        df[col] = pd.to_numeric(df[col], errors='coerce')
+        if col != 'province':
+            df[col] = pd.to_numeric(df[col], errors='coerce')
 
-    # Promote index back to column and add date
-    df = df.reset_index()
+    # Add year/date extracted from filename.
     df.insert(0, 'date', pd.Timestamp(year=year, month=1, day=1) if year else pd.NaT)
 
     return df
