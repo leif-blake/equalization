@@ -301,15 +301,15 @@ def run_analysis(
 
     # Scenario: eliminate equalization; apply model policy using the same total envelope.
     # For dollar bases this is a percentage; for count bases this is dollars per unit.
-    merged["metric_reduction_nominal"] = merged["baseline_metric_nominal"] * policy_rate
+    merged["metric_delta_nominal"] = merged["baseline_metric_nominal"] * policy_rate
     if getattr(model, "base_unit", "dollars") == "dollars":
-        merged["metric_after_nominal"] = merged["baseline_metric_nominal"] - merged["metric_reduction_nominal"]
+        merged["metric_after_nominal"] = merged["baseline_metric_nominal"] - merged["metric_delta_nominal"]
     else:
         merged["metric_after_nominal"] = pd.NA
 
     # Federal net by province: savings from no equalization minus lost metric inflow.
     merged["federal_net_change_nominal"] = (
-        merged["equalization_nominal"] - merged["metric_reduction_nominal"]
+        merged["equalization_nominal"] - merged["metric_delta_nominal"]
     )
 
     # Per-capita by province.
@@ -328,7 +328,7 @@ def run_analysis(
         "equalization_nominal",
         "equalization_per_capita_nominal",
         "baseline_metric_nominal",
-        "metric_reduction_nominal",
+        "metric_delta_nominal",
         "metric_after_nominal",
         "federal_net_change_nominal",
         "federal_net_change_per_capita_nominal",
@@ -338,7 +338,7 @@ def run_analysis(
 
     # Compare only policy channels: before has equalization outflow, after has policy cost.
     federal_before_total = -total_equalization
-    federal_after_total = -merged["metric_reduction_nominal"].sum()
+    federal_after_total = -merged["metric_delta_nominal"].sum()
     net_change_total = federal_after_total - federal_before_total
 
     if getattr(model, "base_unit", "dollars") == "dollars":
@@ -355,7 +355,7 @@ def run_analysis(
                 "total_baseline_metric_nominal",
                 "policy_rate",
                 "policy_rate_unit",
-                "total_metric_reduction_nominal",
+                "total_metric_delta_nominal",
                 "federal_before_nominal",
                 "federal_after_nominal",
                 "federal_net_change_nominal",
@@ -369,7 +369,7 @@ def run_analysis(
                 total_baseline_metric,
                 policy_rate,
                 policy_rate_unit,
-                merged["metric_reduction_nominal"].sum(),
+                merged["metric_delta_nominal"].sum(),
                 federal_before_total,
                 federal_after_total,
                 net_change_total,
