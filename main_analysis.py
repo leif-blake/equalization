@@ -2,8 +2,10 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
-
 import pandas as pd
+
+from config import PROVINCES, PROVINCE_CODE_TO_NAME
+import canada_plot as cp
 
 from data_import import (
     import_corporate_income,
@@ -15,44 +17,13 @@ from data_import import (
     import_transfers_monthly,
 )
 
-PROVINCES = [
-    "Newfoundland and Labrador",
-    "Prince Edward Island",
-    "Nova Scotia",
-    "New Brunswick",
-    "Quebec",
-    "Ontario",
-    "Manitoba",
-    "Saskatchewan",
-    "Alberta",
-    "British Columbia",
-    "Yukon",
-    "Northwest Territories",
-    "Nunavut",
-]
-
-PROVINCE_CODE_TO_NAME = {
-    "NL": "Newfoundland and Labrador",
-    "PE": "Prince Edward Island",
-    "NS": "Nova Scotia",
-    "NB": "New Brunswick",
-    "QC": "Quebec",
-    "ON": "Ontario",
-    "MB": "Manitoba",
-    "SK": "Saskatchewan",
-    "AB": "Alberta",
-    "BC": "British Columbia",
-    "YT": "Yukon",
-    "NT": "Northwest Territories",
-    "NU": "Nunavut",
-}
-
 
 class EconomicImpactModel(Protocol):
     """Pluggable model interface for alternate non-corporate analyses."""
 
     name: str
     base_unit: str
+    definition: str
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         """Return columns: province, baseline_metric (nominal dollars)."""
@@ -63,6 +34,7 @@ class CorporateIncomeTaxModel:
 
     name = "corporate_income_tax"
     base_unit = "dollars"
+    definition = "If Paid by Corporate Income Tax"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         file_2013_2018 = data_dir / "corporate_income" / "corporate_tax_2013-2018.csv"
@@ -113,6 +85,7 @@ class PersonalTopBracketNetTaxModel:
 
     name = "personal_top_bracket_tax"
     base_unit = "dollars"
+    definition = "If Paid by Top Personal Income Bracket"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         table_path = _personal_income_table_path(year=year, table_number=3, data_dir=data_dir)
@@ -135,6 +108,7 @@ class FlatTransferByTaxFilersModel:
 
     name = "tax_filers_flat_transfer"
     base_unit = "count"
+    definition = "If Paid Equally by all Taxpayers"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         table_path = _personal_income_table_path(year=year, table_number=1, data_dir=data_dir)
@@ -158,6 +132,7 @@ class FlatTransferByPopulationModel:
 
     name = "population_flat_transfer"
     base_unit = "count"
+    definition = "If in Place of Per-Capita Subsidy"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         population_path = data_dir / "population" / "population_2010-2026.csv"
@@ -176,6 +151,7 @@ class OasEvenIncreaseModel:
 
     name = "oas_even_increase"
     base_unit = "dollars"
+    definition = "If in Place of OAS Increase"
 
     def load_baseline_metric_by_province(self, year: int, data_dir: Path) -> pd.DataFrame:
         oas_path = data_dir / "oas" / "oas_by_age_gender_province_2022-2025.csv"
@@ -390,6 +366,7 @@ def run_analysis(
     )
 
 
+
 def _build_model(name: str) -> EconomicImpactModel:
     if name == "corporate_income_tax":
         return CorporateIncomeTaxModel()
@@ -442,6 +419,15 @@ def main() -> None:
     result.provincial.to_csv(provincial_path, index=False)
     result.summary.to_csv(summary_path, index=False)
 
+    map_path = output_dir / f"map_federal_net_change_per_capita_2026_{args.model}_{args.year}.html"
+    plotted_map = cp.plot_metric_on_canada_map(
+        provincial_df=result.provincial,
+        metric_col="federal_net_change_per_capita_2026",
+        output_path=map_path,
+        data_dir=Path(__file__).resolve().parent / "data",
+        title=f"Benefit of Equalization per Capita (2026 dollars) - {model.definition} ({args.year})",
+    )
+
     print(f"Analysis year: {result.year}")
     print(f"Equalization source: {result.equalization_source_used}")
     if result.policy_rate_unit == "percent":
@@ -451,6 +437,8 @@ def main() -> None:
     print(f"CPI factor to 2026: {result.cpi_inflation_factor_to_2026:.6f}")
     print(f"Wrote: {provincial_path}")
     print(f"Wrote: {summary_path}")
+    if plotted_map is not None:
+        print(f"Wrote: {plotted_map}")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ python main_analysis.py --year 2022 --equalization-source auto --model oas_even_
 Outputs are written to `outputs/`:
 - `analysis_by_province_<model>_<year>.csv`
 - `analysis_summary_<model>_<year>.csv`
+- `map_federal_net_change_2026_<model>_<year>.html`
 
 ## Smoke test
 
