@@ -147,8 +147,8 @@ def plot_metric_on_canada_map(
     output_path: Path,
     data_dir: Path,
     title: str | None = None,
-    width: int = 1000,
-    height: int = 600,
+    width: int = 700,
+    height: int = 450,
 ) -> Path | None:
     required_cols = {"province", metric_col}
     if not required_cols.issubset(provincial_df.columns):
@@ -179,8 +179,8 @@ def plot_metric_on_canada_map(
         color_continuous_scale="RdBu",
         color_continuous_midpoint=0.0,
         labels={metric_col: metric_col.replace("_", " ")},
-        title=title or f"{metric_col.replace('_', ' ').title()} by Province",
     )
+    fig.update_layout(title={'text': title})
     fig.update_coloraxes(showscale=False)
 
     def iter_lon_lat_pairs(coords: object):
@@ -260,18 +260,11 @@ def plot_metric_on_canada_map(
         width=width,
         height=height,
         margin={"r": 8, "t": 28, "l": 8, "b": 8},
-        title={
-            "y": 0.99,
-            "x": 0.5,
-            "xanchor": "center",
-            "yanchor": "top",
-            "pad": {"t": 0, "b": 0},
-        },
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if output_path.suffix.lower() == ".html":
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+        fig.write_html(str(output_path), include_plotlyjs="cdn", config={'scrollZoom': False})
     else:
         fig.write_image(str(output_path))
     return output_path

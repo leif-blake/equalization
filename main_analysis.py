@@ -425,7 +425,7 @@ def main() -> None:
         metric_col="federal_net_change_per_capita_2026",
         output_path=map_path,
         data_dir=Path(__file__).resolve().parent / "data",
-        title=f"Benefit of Equalization per Capita (2026 dollars) - {model.definition} ({args.year})",
+        title=f"Benefit of Equalization per Capita, {args.year} (2026 $)<br>{model.definition}",
     )
 
     print(f"Analysis year: {result.year}")
