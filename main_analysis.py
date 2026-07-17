@@ -405,6 +405,10 @@ def main() -> None:
         help="Output directory for CSV files.",
     )
 
+    parser.add_argument('--plot_raw_equalization',
+                        action=argparse.BooleanOptionalAction,
+                        help='If set, will plot the raw per capita equalization amount by province')
+
     args = parser.parse_args()
 
     model = _build_model(args.model)
@@ -427,6 +431,18 @@ def main() -> None:
         data_dir=Path(__file__).resolve().parent / "data",
         title=f"Benefit of Equalization per Capita, {args.year} (2026 $)<br>{model.definition}",
     )
+
+    if parser.parse_args().plot_raw_equalization:
+        raw_map_path = output_dir / f"map_raw_equalization_per_capita_{args.year}.html"
+        raw_plotted_map = cp.plot_metric_on_canada_map(
+            provincial_df=result.provincial,
+            metric_col="equalization_per_capita_2026",
+            output_path=raw_map_path,
+            data_dir=Path(__file__).resolve().parent / "data",
+            title=f"Raw Equalization per Capita, {args.year} (2026 $)",
+        )
+        if raw_plotted_map is not None:
+            print(f"Wrote: {raw_plotted_map}")
 
     print(f"Analysis year: {result.year}")
     print(f"Equalization source: {result.equalization_source_used}")
