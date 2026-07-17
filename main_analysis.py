@@ -104,6 +104,7 @@ def run_analysis(
     model: EconomicImpactModel,
     equalization_source: str = "auto",
     data_dir: Path | None = None,
+    group_nt_nu: bool = False
 ) -> AnalysisResult:
     data_dir = data_dir or (Path(__file__).resolve().parent / "data")
 
@@ -137,6 +138,20 @@ def run_analysis(
     # Per-capita by province.
     population = _load_population_by_province(year=year, data_dir=data_dir)
     merged = merged.merge(population, on="province", how="left")
+
+    # Group Northwest Territories and Nunavut together if requested
+    # They are sometimes treated as a single region in datasets
+    if group_nt_nu:
+        pop_NT = merged['population_year_avg'][merged['province'] == 'Northwest Territories'].values[0]
+        pop_NU = merged['population_year_avg'][merged['province'] == 'Nunavut'].values
+        delta_NT = merged['federal_net_change_nominal'][merged['province'] == 'Northwest Territories'].values[0]
+        delta_NU = merged['federal_net_change_nominal'][merged['province'] == 'Nunavut'].values[0]
+
+        merged.loc[merged['province'] == 'Northwest Territories', ['population_year_avg']] = [pop_NT + pop_NU]
+        merged.loc[merged['province'] == 'Nunavut', ['population_year_avg']] = [pop_NT + pop_NU]
+        merged.loc[merged['province'] == 'Northwest Territories', ['federal_net_change_nominal']] = [delta_NT + delta_NU]
+        merged.loc[merged['province'] == 'Nunavut', ['federal_net_change_nominal']] = [delta_NT + delta_NU]
+
     merged["equalization_per_capita_nominal"] = (
         merged["equalization_nominal"] / merged["population_year_avg"]
     )
@@ -255,10 +270,14 @@ def main() -> None:
                         action=argparse.BooleanOptionalAction,
                         help='If set, will plot the raw per capita equalization amount by province')
 
+    parser.add_argument('--group_nt_nu',
+                        action=argparse.BooleanOptionalAction,
+                        help='If set, will group NWT and NU datasets')
+
     args = parser.parse_args()
 
     model = _build_model(args.model)
-    result = run_analysis(year=args.year, model=model, equalization_source=args.equalization_source)
+    result = run_analysis(year=args.year, model=model, equalization_source=args.equalization_source, group_nt_nu=args.group_nt_nu)
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
